@@ -1,0 +1,54 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Images are pinned by tag and digest; Renovate keeps both current, the jobs' image in forgejo-runner/config.yaml included. No image update merges itself: each is a pull request to review, one per stack, and major updates wait for approval on the dependency dashboard first. CI-only tooling (GitHub Actions, the lint tools) merges itself once CI passes. A merged update reaches the runner at the next daily run or sync.",
+  "extends": [
+    "config:best-practices"
+  ],
+  "dependencyDashboard": {
+    "enabled": true
+  },
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "rebaseWhen": "behind-base-branch",
+  "automerge": false,
+  "pip_requirements": {
+    "enabled": false
+  },
+  "pip-compile": {
+    "managerFilePatterns": ["/^ci/requirements\\.txt$/"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The image a runner label runs its jobs in (backend-options' image), pinned by tag and digest like the compose files' images",
+      "managerFilePatterns": ["/^forgejo-runner/config\\.yaml$/"],
+      "matchStrings": ["\\n\\s+image:\\s*(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[0-9a-f]{64})"],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "One pull request per stack: the stack's directory is in the branch name and the title, so updates to two stacks never share a pull request, even for the same image",
+      "matchManagers": ["docker-compose", "custom.regex"],
+      "additionalBranchPrefix": "{{parentDir}}-",
+      "commitMessageSuffix": "({{parentDir}})"
+    },
+    {
+      "description": "Major updates are only proposed once approved on the dependency dashboard",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "CI-only tooling cannot affect the runner: one pull request for all of it, which merges itself once the required checks pass; a major update waits for a review",
+      "matchManagers": ["github-actions", "pip-compile"],
+      "groupName": "CI tooling"
+    },
+    {
+      "description": "CI tooling merges itself, major updates excepted",
+      "matchManagers": ["github-actions", "pip-compile"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "automerge": true
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+# CI only (ci/smoke-test.sh): a Forgejo for the runner to register with, in
+# the stack's own project, so the runner reaches it by name
+# (http://forgejo:3000) over the stack's default network, as it reaches
+# forgejo.holderhub.net on the runner. Port 3000 on the CI host's loopback
+# takes the test's API calls. Same image as Forgejo on Nexus.
+services:
+  forgejo:
+    image: codeberg.org/forgejo/forgejo:17.0.2@sha256:879f4f10a98e3e167b32cde5f7ae3af0163d50bfacf567559a27a0e95a95670c
+    restart: "no"
+    environment:
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__server__ROOT_URL: http://forgejo:3000/
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__actions__ENABLED: "true"
+      # New repositories have Actions turned on.
+      FORGEJO__repository__DEFAULT_REPO_UNITS: repo.code,repo.actions
+      FORGEJO__log__LEVEL: Warn
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+      start_interval: 2s
+    ports:
+      - 127.0.0.1:3000:3000
+    # A volume, not a tmpfs: git hooks run from it, and a tmpfs is noexec.
+    # The test removes it.
+    volumes:
+      - forgejo-data:/data
+
+  runner:
+    depends_on:
+      forgejo:
+        condition: service_healthy
+
+volumes:
+  forgejo-data: {}

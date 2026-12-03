@@ -1,0 +1,39 @@
+# forgejo-runner's configuration, without its registration. Forgejo's
+# address, the runner's UUID and its token are in /run/secrets/runner.json,
+# which infra-ansible writes from the vault (secrets/README.md). A setting not
+# listed here keeps the runner's default: `forgejo-runner generate-config`
+# prints them all, with what each does.
+
+runner:
+  # The registration. The daemon reads it at start and never writes it.
+  file: /run/secrets/runner.json
+  # Two jobs at once: the host has two CPUs.
+  capacity: 2
+  # A job still running after an hour is stopped.
+  timeout: 1h
+  # The label a workflow asks for in `runs-on`, and the image its jobs run
+  # in: catthehacker's act image, Ubuntu 24.04 with Node (for JavaScript
+  # actions) and the Docker CLI with buildx. The label is the name of
+  # GitHub's runner, so a workflow runs unchanged on both.
+  labels:
+    ubuntu-24.04:
+      backend: docker
+      backend-options:
+        image: ghcr.io/catthehacker/ubuntu:act-24.04@sha256:ec71379920ae661882910d95c58388fb595c0601291d7923a7da9269af9f1677
+
+cache:
+  # Off: no workflow here uses actions/cache. Turning it on also needs a
+  # network the jobs can reach the runner's cache server on.
+  enabled: false
+
+container:
+  # Empty: a new network for each job, removed after it.
+  network: ""
+  privileged: false
+  # This host's Docker socket in every job, at /var/run/docker.sock, so jobs
+  # build and push images with this host's Docker. A job can only name paths
+  # inside its own container: `docker run -v` with the job's workspace mounts
+  # a path on the host instead.
+  docker_host: automount
+  # A workflow may mount no volume into its job's container.
+  valid_volumes: []
