@@ -12,7 +12,10 @@
 #  - a workflow's job runs in the label's image, sees the host's Docker and
 #    builds an image with it;
 #  - the runner runs as 24182, and no other uid can read the registration;
-#  - it stops quickly and cleanly on SIGTERM.
+#  - the cleanup removes an image nothing uses, keeps the jobs' image and an
+#    image a stopped container uses, and waits while a job runs. Its SCOPE
+#    (ci/compose.test.yaml) limits it to the test's own images;
+#  - both services stop quickly and cleanly on SIGTERM.
 # Runs under its own project name, so the volumes it removes afterwards are
 # its own. Refuses to run where the runner's stack runs.
 #
@@ -70,6 +73,9 @@ cleanup() {
     fi
     compose down --volumes --remove-orphans --timeout 30 >/dev/null 2>&1 || true
   fi
+  docker rm -f "$project-user" "$project-busy" >/dev/null 2>&1 || true
+  # Only the second name of the jobs' image goes, not the image.
+  docker image rm "$project-old:unused" "$project-old:used" "$project-keep:job" >/dev/null 2>&1 || true
   "${sudo[@]}" rm -rf "$dir"
   exit "$rc"
 }
@@ -204,17 +210,65 @@ else
   job_logs "$run_id"
 fi
 
+# --- Image cleanup -----------------------------------------------------------------
+section cleanup
+# Images of the test's own, in the cleanup's SCOPE: one nothing uses, one a
+# stopped container uses, and the jobs' image under a second name.
+image() { # <name:tag>: a new image with no layers, of the test's own
+  printf 'FROM scratch\nLABEL smoke=%s\n' "$1" | docker build --quiet --tag "$project-$1" - >/dev/null
+}
+present() { docker image inspect "$project-$1" >/dev/null 2>&1; }
+cleanup_once() { compose exec -T cleanup sh /usr/local/bin/image-cleanup once 2>&1; }
+image old:unused
+image old:used
+docker create --name "$project-user" "$project-old:used" true >/dev/null
+# Pinned as name:tag@digest; Docker knows the pulled image as name@digest.
+job_image=$(sed -nE 's/^[[:space:]]+image:[[:space:]]*//p' "$work/config.yaml" | head -n1)
+job_name=${job_image%%@*}
+job_image=${job_name%:*}@${job_image#*@}
+docker tag "$job_image" "$project-keep:job"
+
+# The job above may not have left yet: its container is outside the stack.
+others() { docker ps --format '{{.Label "com.docker.compose.project"}}' | grep -cvx "$project" || true; }
+for _ in $(seq 30); do [ "$(others)" = 0 ] && break; sleep 2; done
+
+# A job running: any container outside the stack. The pass waits for it.
+docker run --detach --name "$project-busy" --network none --entrypoint sleep "$job_image" 300 >/dev/null
+rc=0
+out=$(cleanup_once) || rc=$?
+if [ "$rc" = 2 ] && present old:unused; then
+  ok "cleanup: waits while a job runs"
+else
+  fail "cleanup: with a job running, exit code $rc (want 2), old:unused $(present old:unused && echo kept || echo removed): $out"
+fi
+docker rm -f "$project-busy" >/dev/null
+
+rc=0
+out=$(cleanup_once) || rc=$?
+printf '%s\n' "$out" | sed 's/^/        /'
+if [ "$rc" = 0 ] && ! present old:unused; then
+  ok "cleanup: removes an image nothing uses"
+else
+  fail "cleanup: exit code $rc, old:unused $(present old:unused && echo kept || echo removed)"
+fi
+if present old:used; then ok "cleanup: keeps an image a stopped container uses"
+else fail "cleanup: removed an image a stopped container uses"; fi
+if present keep:job; then ok "cleanup: keeps the jobs' image, which config.yaml names"
+else fail "cleanup: removed the jobs' image"; fi
+
 # --- Stop --------------------------------------------------------------------------
 section stop
-start=$SECONDS
-compose stop --timeout 120 runner >/dev/null 2>&1
-took=$((SECONDS - start))
-code=$(docker inspect -f '{{.State.ExitCode}}' "$container")
-if [ "$took" -le 15 ] && [ "$code" = 0 ]; then
-  ok "runner: stops on SIGTERM in $took s, exit code $code"
-else
-  fail "runner: stop took $took s (want at most 15), exit code $code"
-fi
+for service in runner cleanup; do
+  start=$SECONDS
+  compose stop --timeout 120 "$service" >/dev/null 2>&1
+  took=$((SECONDS - start))
+  code=$(docker inspect -f '{{.State.ExitCode}}' "$project-$service-1")
+  if [ "$took" -le 15 ] && [ "$code" = 0 ]; then
+    ok "$service: stops on SIGTERM in $took s, exit code $code"
+  else
+    fail "$service: stop took $took s (want at most 15), exit code $code"
+  fi
+done
 
 if [ "$failures" -ne 0 ]; then
   printf '\n%d check(s) failed\n' "$failures"

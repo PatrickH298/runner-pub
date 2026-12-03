@@ -2,7 +2,8 @@
 # the stack's own project, so the runner reaches it by name
 # (http://forgejo:3000) over the stack's default network, as it reaches
 # forgejo.holderhub.net on the runner. Port 3000 on the CI host's loopback
-# takes the test's API calls. Same image as Forgejo on Nexus.
+# takes the test's API calls. Same image as Forgejo on Nexus. The cleanup
+# removes only the test's own images.
 services:
   forgejo:
     image: codeberg.org/forgejo/forgejo:17.0.2@sha256:879f4f10a98e3e167b32cde5f7ae3af0163d50bfacf567559a27a0e95a95670c
@@ -34,6 +35,12 @@ services:
     depends_on:
       forgejo:
         condition: service_healthy
+
+  cleanup:
+    environment:
+      # The test's own images alone (smoke-forgejo-runner-*): on a
+      # developer's machine, every other image is theirs.
+      SCOPE: reference=${COMPOSE_PROJECT_NAME}-*
 
 volumes:
   forgejo-data: {}

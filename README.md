@@ -8,7 +8,7 @@ runs at home. infra-ansible deploys these stacks on it from its inventory
 
 | Stack | What | Reached at |
 | --- | --- | --- |
-| [`forgejo-runner`](forgejo-runner/compose.yaml) | [Forgejo's runner](https://code.forgejo.org/forgejo/runner): takes CI jobs from Forgejo at `forgejo.holderhub.net` and runs each in a new container | Nothing: it connects out to Forgejo, and nothing connects to it |
+| [`forgejo-runner`](forgejo-runner/compose.yaml) | [Forgejo's runner](https://code.forgejo.org/forgejo/runner): takes CI jobs from Forgejo at `forgejo.holderhub.net` and runs each in a new container. Removes old images once a day | Nothing: it connects out to Forgejo, and nothing connects to it |
 
 ## How the runner runs these stacks
 
@@ -55,6 +55,19 @@ So, for every stack here:
   configuration, reach Docker or declare itself to Forgejo, and Docker starts
   it again. Its health check finds it running. Forgejo shows whether it is
   still connected: Settings, then Actions, then Runners.
+- **Old images go once a day**, so they do not fill the disk. The stack's
+  second service, `cleanup`
+  ([`forgejo-runner/image-cleanup.sh`](forgejo-runner/image-cleanup.sh)),
+  removes every image no container uses: the runner's and the jobs' images
+  from before an update, and whatever jobs pulled or built. It keeps the
+  jobs' images that `config.yaml` names, so the next job need not pull them
+  again. It waits while a job runs, since a job's new image may be in no
+  container yet. Its first pass is at start; its log lists what it removed.
+  It has the Docker socket too, and runs as `nobody` (65534). It checks
+  Docker every 5 minutes; its health check fails when the last check found
+  Docker not answering or a pass failing, or when none has run for 15
+  minutes. BuildKit's own garbage collection, on by default, limits the
+  build cache.
 - **A stop** (the daily run, a sync that changes it) cancels the jobs that
   are running, so the stack stops in seconds. Run them again in Forgejo.
 
@@ -143,7 +156,9 @@ whose jobs are the required checks in
   ([`ci/compose.test.yaml`](ci/compose.test.yaml)), registers it as above
   and runs a workflow: its job runs in the label's image, sees the host's
   Docker and builds an image with it. It also checks that the runner runs as
-  24182, that no other uid can read the registration, and that it stops
+  24182, that no other uid can read the registration, that the cleanup
+  removes an image nothing uses, keeps the jobs' image and an image a
+  container uses, and waits while a job runs, and that both services stop
   cleanly. A few minutes, most of them pulling the jobs' image.
 
 Locally, with Docker:
@@ -159,4 +174,6 @@ ci/smoke-test.sh
 `KEEP_RUNNING=1` leaves the smoke test's stack running, with its Forgejo on
 `http://127.0.0.1:3000`; `SKIP_PULL=1` uses the images already present. The
 smoke test refuses to run on a machine with a `forgejo-runner-runner-1`
-container, such as the runner.
+container, such as the runner. Its cleanup removes only the test's own
+images (`SCOPE` in [`ci/compose.test.yaml`](ci/compose.test.yaml)). Its
+check that the cleanup waits for jobs needs no other containers running.

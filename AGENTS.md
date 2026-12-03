@@ -34,6 +34,11 @@ with `path`.
   here may widen who can run jobs: the runner is registered for one user,
   workflows may mount no volume (`valid_volumes: []`), and jobs are not
   privileged. README.md, "Who can run jobs here".
+- **The cleanup removes images.** forgejo-runner's `cleanup` service removes
+  every image no container uses, but the jobs' images that `config.yaml`
+  names. `SCOPE` is the smoke test's alone (`ci/compose.test.yaml`): it keeps
+  the test from removing a developer's images. `ci/check-compose.sh` refuses
+  it in `compose.yaml`.
 - **No image update merges itself** (`renovate.json`), the jobs' image
   included: a runner that cannot run jobs stops CI everywhere. Only CI
   tooling does.
@@ -66,7 +71,7 @@ python3 -m venv /tmp/lint && /tmp/lint/bin/pip install --require-hashes -r ci/re
 ```
 
 ```bash
-PATH=/tmp/lint/bin:$PATH sh -c 'yamllint --strict . && shellcheck ci/*.sh && actionlint && zizmor --persona regular .github/workflows'
+PATH=/tmp/lint/bin:$PATH sh -c 'yamllint --strict . && shellcheck ci/*.sh forgejo-runner/*.sh && actionlint && zizmor --persona regular .github/workflows'
 ```
 
 Static compose checks (seconds, starts nothing):

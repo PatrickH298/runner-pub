@@ -7,7 +7,8 @@
 # checklist (pinned images, no build, no container_name, a health check on
 # every long-running service, quick stops, no anonymous volumes...), plus the
 # runner's hardening, and forgejo-runner's configuration keeps its
-# registration out of git and its jobs' images pinned.
+# registration out of git and its jobs' images pinned, and its cleanup keeps
+# those images.
 # ci/smoke-test.sh checks the running containers.
 # The filters below are jq programs: their $names are jq variables.
 # shellcheck disable=SC2016
@@ -22,9 +23,9 @@ fail() { printf 'FAIL: %s\n' "$*"; status=1; }
 # config does not show. ci/smoke-test.sh checks that each reports healthy.
 image_healthcheck=()
 
-# The services that may mount the host's Docker socket, read-write: they start
-# containers. Stack/service.
-docker_socket=("forgejo-runner/runner")
+# The services that may mount the host's Docker socket, read-write: the
+# runner starts containers, the cleanup removes images. Stack/service.
+docker_socket=("forgejo-runner/runner" "forgejo-runner/cleanup")
 
 mapfile -t stacks < <(find . -mindepth 2 -maxdepth 2 \( -name compose.yaml -o -name compose.yml \) \
   -not -path './ci/*' -printf '%h\n' | sed 's|^\./||' | sort)
@@ -142,6 +143,28 @@ elif bad=$(grep -vE '^[^@ ]+:[^@ ]+@sha256:[0-9a-f]{64}$' <<<"$images"); then
   fail "forgejo-runner: job images not pinned by tag and digest: $bad"
 else
   ok "forgejo-runner: job images pinned by tag and digest"
+fi
+
+# The cleanup keeps the jobs' images that the runner's config.yaml names, at
+# the path image-cleanup.sh reads by default. With a SCOPE, it would remove
+# only images the smoke test made.
+mounts='.volumes[]? | select(.target == "/etc/forgejo-runner/config.yaml") | .source'
+runner_mount=$(jq -r ".services.runner | $mounts" <<<"$config")
+cleanup_mount=$(jq -r ".services.cleanup | $mounts" <<<"$config")
+if [ -n "$runner_mount" ] && [ "$cleanup_mount" = "$runner_mount" ]; then
+  ok "forgejo-runner: the cleanup reads the runner's config.yaml, whose job images it keeps"
+else
+  fail "forgejo-runner: the cleanup mounts '$cleanup_mount' at /etc/forgejo-runner/config.yaml, the runner '$runner_mount'"
+fi
+if grep -q '/etc/forgejo-runner/config.yaml' forgejo-runner/image-cleanup.sh; then
+  ok "forgejo-runner: image-cleanup.sh reads /etc/forgejo-runner/config.yaml"
+else
+  fail "forgejo-runner: image-cleanup.sh reads another path than /etc/forgejo-runner/config.yaml"
+fi
+if jq -e '.services.cleanup.environment.SCOPE // empty' <<<"$config" >/dev/null; then
+  fail "forgejo-runner: the cleanup has a SCOPE, the smoke test's alone (ci/compose.test.yaml)"
+else
+  ok "forgejo-runner: the cleanup has no SCOPE: every image is in reach"
 fi
 
 # The tmpfs is the runner's HOME: owned by another uid, the daemon cannot use it.
