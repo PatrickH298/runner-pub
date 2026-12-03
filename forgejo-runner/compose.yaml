@@ -11,6 +11,9 @@
 #
 # Jobs get this host's Docker socket, so they can build and push images. That
 # makes a job root on this host: README.md, "Who can run jobs here".
+#
+# A second service, cleanup, removes the images nothing uses once a day, so
+# they do not fill the disk (image-cleanup.sh).
 
 services:
   runner:
@@ -54,6 +57,51 @@ services:
       # is off, and the registration is the file above.
       - /data:uid=24182,gid=24182,mode=0700
       - /tmp:uid=24182,gid=24182,mode=0700
+
+  # Once a day, removes every image no container uses, but the jobs' images
+  # that config.yaml names, and waits while a job runs (image-cleanup.sh).
+  cleanup:
+    image: docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
+    restart: unless-stopped
+    # The script, not the image's entrypoint, which wraps docker commands.
+    entrypoint: ["sh", "/usr/local/bin/image-cleanup"]
+    # It reaches Docker through the socket alone.
+    network_mode: none
+
+    # nobody: it reads its two files and writes only its tmpfs. The docker
+    # group lets it reach Docker.
+    user: "65534:65534"
+    group_add:
+      - "${DOCKER_GID:?set DOCKER_GID in .env to the GID of the docker group (getent group docker)}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+    environment:
+      # This stack's containers are not jobs: a pass waits for the others.
+      PROJECT: ${COMPOSE_PROJECT_NAME}
+      # The Docker CLI's own settings, on the tmpfs: the root is read-only.
+      DOCKER_CONFIG: /tmp/docker
+
+    # Fails when its last check found Docker not answering or a pass failing,
+    # or when no check has run for 15 minutes (it checks every 5).
+    healthcheck:
+      test: ["CMD", "sh", "/usr/local/bin/image-cleanup", "health"]
+      interval: 60s
+      timeout: 10s
+      retries: 2
+      start_period: 30s
+      start_interval: 2s
+
+    volumes:
+      - ./image-cleanup.sh:/usr/local/bin/image-cleanup:ro
+      # The runner's configuration: the jobs' images, which it keeps.
+      - ./config.yaml:/etc/forgejo-runner/config.yaml:ro
+      # Not read-only, as for the runner: a read-only mount does not restrict
+      # Docker's API.
+      - /var/run/docker.sock:/var/run/docker.sock
+    tmpfs:
+      - /tmp:uid=65534,gid=65534,mode=0700
 
 # Read once at start: a sync recreates the container when infra-ansible
 # writes a new registration.

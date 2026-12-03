@@ -41,7 +41,7 @@ jobs:
         run: yamllint --strict .
 
       - name: shellcheck
-        run: shellcheck ci/*.sh
+        run: shellcheck ci/*.sh forgejo-runner/*.sh
 
       - name: actionlint
         run: actionlint
