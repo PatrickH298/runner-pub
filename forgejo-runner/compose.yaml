@@ -1,0 +1,62 @@
+# forgejo-runner: Forgejo's runner. It takes CI jobs from Forgejo at
+# forgejo.holderhub.net and runs each in a new container on this host's
+# Docker. Deployed by infra-ansible as stack `forgejo-runner` on the runner,
+# an OVH VPS outside the LAN, so code from a workflow never runs at home.
+#
+# Its registration is private: Forgejo's address, the runner's UUID and its
+# token. infra-ansible writes it from the vault to
+# /srv/secrets/forgejo-runner/runner.json, owned by 24182 with mode 0400, and
+# places secrets/runner.json here as a link to it (secrets/README.md). The
+# rest of the configuration is config.yaml, beside this file.
+#
+# Jobs get this host's Docker socket, so they can build and push images. That
+# makes a job root on this host: README.md, "Who can run jobs here".
+
+services:
+  runner:
+    image: data.forgejo.org/forgejo/runner:13.3.0@sha256:99467ac759767c1e47088d766dc452d70a64cd737b077e9a374cf97927c2f015
+    restart: unless-stopped
+    command: ["forgejo-runner", "--config", "/etc/forgejo-runner/config.yaml", "daemon"]
+
+    # A uid and gid of its own, used by nothing else on the runner: it alone
+    # can read the token. The inventory owns the registration file with it,
+    # and the tmpfs below: change them together. The docker group lets it
+    # start the jobs' containers.
+    user: "24182:24182"
+    group_add:
+      - "${DOCKER_GID:?set DOCKER_GID in .env to the GID of the docker group (getent group docker)}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+    # The daemon exits if, at start, it cannot read its configuration, reach
+    # Docker or declare itself to Forgejo, and Docker starts it again. So a
+    # running daemon got that far. Forgejo's list of runners shows whether it
+    # is still connected.
+    healthcheck:
+      test: ["CMD", "pgrep", "forgejo-runner"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+    secrets:
+      - source: registration
+        target: runner.json
+    volumes:
+      - ./config.yaml:/etc/forgejo-runner/config.yaml:ro
+      # Not read-only: the runner starts the jobs' containers through it and
+      # mounts it into each job. A read-only mount would not stop either: it
+      # does not restrict Docker's API.
+      - /var/run/docker.sock:/var/run/docker.sock
+    tmpfs:
+      # The image's VOLUME and HOME. Nothing in it needs keeping: the cache
+      # is off, and the registration is the file above.
+      - /data:uid=24182,gid=24182,mode=0700
+      - /tmp:uid=24182,gid=24182,mode=0700
+
+# Read once at start: a sync recreates the container when infra-ansible
+# writes a new registration.
+secrets:
+  registration:
+    file: ./secrets/runner.json

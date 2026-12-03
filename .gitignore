@@ -1,0 +1,13 @@
+# Per-host files, which infra-ansible writes or places on every deployment
+# (README.md, "How the runner runs these stacks"). Never committed: .env holds
+# the host's settings, and secrets/ links to the vault's files.
+.env
+/forgejo-runner/secrets/*
+!/forgejo-runner/secrets/README.md
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
